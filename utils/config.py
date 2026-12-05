@@ -55,6 +55,13 @@ DEFAULT_EVOLESS_PRESET: dict = {
     "norm_y": 0.92,
 }
 
+DEFAULT_TERM_CORRECTIONS: dict[str, str] = {
+    "بلاتفورم": "plateforme",
+    "بريفيلج": "privilège",
+    "بيزنس مان": "businessman",
+    "ماركيتور": "marketeur",
+}
+
 DEFAULT_SETTINGS: dict = {
     "output_format": "mp3",
     "bitrate": "192 kbps",
@@ -82,6 +89,18 @@ DEFAULT_SETTINGS: dict = {
     "ai_api_key": "",
     "ai_model": "gemini-2.5-flash",
     "ai_custom_endpoint": "http://localhost:11434/v1/chat/completions",
+    "whisper_model": "small",
+    "whisper_language": "auto",
+    "whisper_api_key": "",
+    "whisper_api_endpoint": "https://api.openai.com/v1/audio/transcriptions",
+    "whisper_api_model": "whisper-1",
+    "whisper_prefer_cloud": False,
+    "subtitle_words_per_block": 4,
+    "subtitle_chunk_seconds": 1800,
+    "subtitle_auto_save_srt": True,
+    "subtitle_skip_existing": False,
+    "subtitle_output_dir": "",
+    "term_corrections": copy.deepcopy(DEFAULT_TERM_CORRECTIONS),
     "viral_target_duration": "Reel/TikTok (30–60s)",
     "viral_clip_count": 5,
     "viral_sentence_guard": True,
@@ -110,6 +129,8 @@ def _merge_defaults(settings: dict) -> dict:
     merged["watermark_presets"] = normalized_presets
     if merged.get("watermark_active_preset") not in normalized_presets:
         merged["watermark_active_preset"] = next(iter(normalized_presets))
+    if not isinstance(merged.get("term_corrections"), dict):
+        merged["term_corrections"] = copy.deepcopy(DEFAULT_TERM_CORRECTIONS)
     return merged
 
 

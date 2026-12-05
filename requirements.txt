@@ -4,3 +4,6 @@ yt-dlp>=2024.1.0
 curl_cffi>=0.7.0
 pyinstaller==6.4.0
 pygame==2.6.1
+tkinterdnd2>=0.4.2
+faster-whisper>=1.1.0
+av>=11,<16

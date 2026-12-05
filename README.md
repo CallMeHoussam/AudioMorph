@@ -11,17 +11,29 @@
 
 <p align="center">
   <a href="https://github.com/CallMeHoussam/AudioMorph/releases/latest">
-    <img src="https://img.shields.io/badge/Download_for_Windows-v2.2_Installer-7C3AED?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" />
+    <img src="https://img.shields.io/badge/Download_for_Windows-v2.3.0_Installer-7C3AED?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" />
   </a>
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Version-2.3.0-7C3AED?style=flat-square" alt="Version 2.3.0" />
   <img src="https://img.shields.io/badge/Platform-Windows_10_%2F_11_x64-09090D?style=flat-square&logo=windows" alt="Platform" />
   <img src="https://img.shields.io/badge/UI_Design-Obsidian_%26_Royal_Amethyst-13131C?style=flat-square" alt="Theme" />
-  <img src="https://img.shields.io/badge/AI_Engine-Gemini_%2F_OpenAI_%2F_Ollama_%2F_Heuristic-6D28D9?style=flat-square" alt="AI Engine" />
+  <img src="https://img.shields.io/badge/AI_Engine-faster--whisper_CUDA_%2F_Gemini_%2F_OpenAI-6D28D9?style=flat-square" alt="AI Engine" />
   <img src="https://img.shields.io/badge/Video_Engine-FFmpeg_7_Hardware_Accelerated-4F46E5?style=flat-square" alt="Engine" />
   <img src="https://img.shields.io/badge/License-MIT-10B981?style=flat-square" alt="License" />
 </p>
+
+---
+
+## 🚀 What's New in v2.3.0
+
+- **GPU-Accelerated AI Subtitles Studio (`faster-whisper` CUDA `int8_float16`):** Automatic NVIDIA CUDA DLL bootstrap (`cublas`, `cudnn`, `cuda_nvrtc`) with instant CPU `int8` fallback and Cloud Whisper API (Groq / OpenAI) support.
+- **Zero-Reload GPU Model Caching:** Loads the Whisper model onto VRAM **once** per batch run and reuses it across every queued video or URL.
+- **Multi-File & Multi-URL Batch Queue:** Select or drag & drop multiple videos/audio files or queue multiple URLs with live per-card status pills, progress bars, and click-to-preview editing.
+- **Words / Block (`-w`) Pacing & Orphan Merging:** Choose `2–6 Words` per `.SRT` cue (automatically merging lonely trailing single-word orphans) or `Full Sentences`, backed by 30-minute FFmpeg 16kHz mono WAV chunking.
+- **Custom Term Dictionary (`📖 Dictionary`):** Persistent `wrong → right` replacement rules in `settings.json` (pre-seeded for Darija / French / English terms) applied cleanly after transcription.
+- **Smart `<source_dir>/srt/` Auto-Export:** Automatically creates/reuses `srt/` inside each video's folder, supports `Skip if .srt exists` for re-runs, shows a save toast with **`📂 Open srt/`**, and hands off directly to **Viral Clipper Studio**.
 
 ---
 
@@ -29,9 +41,9 @@
 
 No Python, coding knowledge, or command-line setup is required!
 
-1. **Download:** Click the button above or visit [Releases Latest](https://github.com/CallMeHoussam/AudioMorph/releases/latest) and download **`AudioMorph_Setup_v2.2.exe`**.
+1. **Download:** Click the button above or visit [Releases Latest](https://github.com/CallMeHoussam/AudioMorph/releases/latest) and download **`AudioMorph_Setup_v2.3.0.exe`**.
 2. **Install:** Double-click the installer and follow the 3-click setup wizard.
-3. **Launch:** Open **AudioMorph Studio** directly from your Desktop or Start Menu. All engines, video codecs, and dependencies are 100% pre-packaged and ready out of the box!
+3. **Launch:** Open **AudioMorph Studio** directly from your Desktop or Start Menu. All core video codecs and dependencies are pre-packaged; for local NVIDIA GPU `faster-whisper` acceleration, run from source via `.venv` (see below) or configure a Groq/OpenAI Whisper API key in the standalone `.exe`.
 
 ---
 
@@ -123,9 +135,13 @@ Download only the exact segment you need without wasting bandwidth or disk space
 
 ---
 
-### 🤖 6. Creative AI Suite
+### 🤖 6. Creative AI Suite & AI Subtitles Studio
+- **AI Subtitles Studio (GPU-Accelerated):**
+  - **Multi-File & Multi-URL Batch Queue:** Transcribe multiple local videos/audio files or queue multiple URLs sequentially with a cached GPU `WhisperModel` (zero reload overhead).
+  - **CUDA GPU Engine (`faster-whisper` `int8_float16`):** Automatic NVIDIA CUDA DLL bootstrap with CPU `int8` fallback, Smart YouTube caption extraction + rolling-line deduplication, and optional Cloud Whisper API (Groq / OpenAI).
+  - **Words / Block (`-w`) Control & 30-Min Chunking:** Splits long media via FFmpeg into 16kHz mono PCM WAV chunks (`1800s`) and groups word timestamps into `2–6 Words` (with orphan-word merging) or `Full Sentences`.
+  - **Custom Term Dictionary & Auto `srt/` Export:** Persistent `term_corrections` modal, **`Auto-Save to source/srt/`**, **`Skip if .srt exists`**, live monospace `.SRT` editor, and 1-click **⚡ Send to Viral Clipper** handoff.
 - **AI Background Remover:** Fast cutout tool for images.
-- **AI Subtitles:** Automated speech-to-text subtitle generator for video and audio.
 - **Vocal Isolator:** Split musical tracks into isolated vocals and backing stems with integrated waveform preview player.
 - **Audio Trimmer & Cutter:** Precise audio clipping tool with millisecond timeline scrubbing.
 
@@ -161,6 +177,9 @@ cd AudioMorph
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+
+# Optional (recommended for NVIDIA CUDA GPU transcription in AI Subtitles Studio):
+pip install nvidia-cublas-cu12 nvidia-cudnn-cu12 nvidia-cuda-nvrtc-cu12
 ```
 
 ### 4. FFmpeg Engine Requirement
@@ -189,7 +208,7 @@ pyinstaller --noconfirm --clean AudioMorph.spec
 
 The compiled installer will be generated at the root directory:
 ```
-AudioMorph_Setup_v2.2.exe
+AudioMorph_Setup_v2.3.0.exe
 ```
 
 ---
@@ -203,6 +222,7 @@ AudioMorph/
 │   ├── download_worker.py       # Stream download queue worker
 │   ├── downloader.py            # yt-dlp core wrapper & sanitizers
 │   ├── online_trimmer.py        # Remote stream metadata, frame grabber & precision segment trimmer
+│   ├── srt_extractor.py         # GPU faster-whisper engine, CUDA bootstrap, chunker & srt/ exporter
 │   ├── universal_engine.py      # Core conversion router
 │   ├── video_preview.py         # Streaming frame decoder & seek engine
 │   ├── viral_clipper.py         # AI Director, LLM APIs (Gemini/OpenAI/Ollama), chunker & snapping

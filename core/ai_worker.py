@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from pathlib import Path
 from typing import List, Optional
 
 from utils.logger import get_logger
@@ -53,9 +54,15 @@ class AIWorker(threading.Thread):
         self.callbacks = callbacks
         self.settings = settings or {}
         self.cancel_flag = False
+        self._active_extractor = None
 
     def cancel(self):
         self.cancel_flag = True
+        if self._active_extractor is not None:
+            try:
+                self._active_extractor.cancel()
+            except Exception:
+                pass
 
     def run(self):
         total = len(self.items)
@@ -107,31 +114,26 @@ class AIWorker(threading.Thread):
             raise RuntimeError(msg)
 
     def _process_subtitles(self, filepath: str, out_dir: str) -> None:
-        from utils.config import get_ffmpeg_path
-
-        ok, cmd_prefix, msg = check_ai_backend_available("whisper", cli_name="whisper")
-        if not ok or not cmd_prefix:
-            raise RuntimeError(msg or "Install 'openai-whisper' first.")
-
-        env = os.environ.copy()
-        env["PATH"] = f"{os.path.dirname(get_ffmpeg_path())}{os.pathsep}{env.get('PATH', '')}"
-        env["PYTHONIOENCODING"] = "utf-8"
-        env["PYTHONUTF8"] = "1"
+        from core.srt_extractor import MODE_PRECISION, SRTExtractor
 
         model = self.settings.get("whisper_model", "small")
         language = self.settings.get("whisper_language", "auto")
 
-        cmd = [
-            *cmd_prefix,
-            filepath,
-            "--model", model,
-            "--output_dir", out_dir,
-            "--output_format", "srt",
-        ]
-        if language and language.lower() != "auto":
-            cmd.extend(["--language", language])
-
-        subprocess.run(cmd, env=env, check=True, creationflags=_CREATE_NO_WINDOW)
+        extractor = SRTExtractor(settings=self.settings)
+        self._active_extractor = extractor
+        try:
+            res = extractor.extract(
+                source=filepath,
+                is_url=False,
+                mode=MODE_PRECISION,
+                language=language,
+                model_size=model,
+            )
+            out_srt = os.path.join(out_dir, f"{Path(filepath).stem}.srt")
+            with open(out_srt, "w", encoding="utf-8") as fh:
+                fh.write(res.srt_text)
+        finally:
+            self._active_extractor = None
 
     def _process_vocals(self, filepath: str, out_dir: str) -> None:
         from utils.config import get_ffmpeg_path

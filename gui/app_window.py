@@ -144,7 +144,7 @@ class AudioMorphApp(_BaseWindow):
     def __init__(self) -> None:
         super().__init__()
         ctk.set_appearance_mode("dark")
-        self.title("AudioMorph Studio • Created by Evoless")
+        self.title("AudioMorph Studio v2.3.0 • Created by Evoless")
         try:
             self.iconbitmap(get_icon_path())
         except Exception:
@@ -223,9 +223,19 @@ class AudioMorphApp(_BaseWindow):
         if self.subtitle_frame is None:
             from gui.subtitle_widget import SubtitleWidget
             self.subtitle_frame = SubtitleWidget(
-                self, bg_color=BG_ROOT, panel_color=BG_PANEL, accent_color=ACCENT_PRIMARY
+                self,
+                settings=self.settings,
+                on_send_to_viral=self._send_to_viral_clipper,
+                bg_color=BG_ROOT,
+                panel_color=BG_PANEL,
+                accent_color=ACCENT_PRIMARY,
             )
-            self._register_dnd_targets([self.subtitle_frame])
+            targets = (
+                self.subtitle_frame.get_dnd_targets()
+                if hasattr(self.subtitle_frame, "get_dnd_targets")
+                else [self.subtitle_frame]
+            )
+            self._register_dnd_targets(targets)
         return self.subtitle_frame
 
     def _get_bg_frame(self):
@@ -1223,6 +1233,26 @@ class AudioMorphApp(_BaseWindow):
         self.current_mode = "VIRAL_CLIPPER"
         self._set_active_nav("VIRAL_CLIPPER")
         self._show_fullscreen_tool(self._get_viral_frame())
+
+    def _send_to_viral_clipper(
+        self,
+        source_input: str,
+        srt_text: str,
+        is_url: bool = False,
+        title: str = "",
+        duration_sec: float = 0.0,
+        source_label: str = "",
+    ) -> None:
+        viral = self._get_viral_frame()
+        self._switch_to_viral_clipper()
+        viral.load_extracted_source_and_srt(
+            source_input=source_input,
+            srt_text=srt_text,
+            is_url=is_url,
+            title=title,
+            duration_sec=duration_sec,
+            source_label=source_label,
+        )
 
     def _toggle_online_trimmer(self) -> None:
         if hasattr(self, "online_trimmer"):

@@ -5,7 +5,7 @@
 ; ==============================================================================
 
 #define MyAppName "AudioMorph Studio"
-#define MyAppVersion "2.2.1"
+#define MyAppVersion "2.3.0"
 #define MyAppPublisher "Evoless"
 #define MyAppURL "https://github.com/CallMeHoussam/AudioMorph"
 #define MyAppExeName "AudioMorph.exe"
@@ -22,7 +22,7 @@ DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir=.
-OutputBaseFilename=AudioMorph_Setup_v2.2
+OutputBaseFilename=AudioMorph_Setup_v2.3.0
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/ultra64

@@ -817,6 +817,51 @@ class ViralClipperWidget(ctk.CTkFrame):
             else:
                 self.load_local_video(item)
 
+    def load_extracted_source_and_srt(
+        self,
+        source_input: str,
+        srt_text: str,
+        is_url: bool = False,
+        title: str = "",
+        duration_sec: float = 0.0,
+        source_label: str = "",
+    ) -> None:
+        """
+        Pre-load both media source (URL or local file) and extracted SRT content
+        directly from AI Subtitles Studio.
+        """
+        src = (source_input or "").strip()
+        if src:
+            url_flag = bool(is_url or src.startswith(("http://", "https://")))
+            if url_flag:
+                self.entry_stream_url.delete(0, "end")
+                self.entry_stream_url.insert(0, src)
+                self.source_path = src
+                self.is_url_source = True
+                if duration_sec > 0:
+                    self.total_duration_sec = duration_sec
+                    dur_str = format_seconds(duration_sec)
+                    self.seek_slider.configure(from_=0.0, to=duration_sec)
+                    self.lbl_time_tot.configure(text=dur_str)
+                self._load_stream_url()
+            elif os.path.isfile(src):
+                self.load_local_video(src)
+                if self.video_info and not self.video_info.valid:
+                    # Handle audio-only files cleanly while keeping user informed
+                    short_name = os.path.basename(src)
+                    self.lbl_source_status.configure(
+                        text=f"✓ Audio: {short_name} (Video needed for reel export)",
+                        text_color=TEXT_PRIMARY,
+                    )
+
+        # Apply extracted SRT cues AFTER load_local_video so sidecar .srt files never overwrite them
+        self.subtitle_blocks = parse_srt_content(srt_text)
+        origin = source_label or "AI Subtitles"
+        self.lbl_srt_status.configure(
+            text=f"✓ Loaded {len(self.subtitle_blocks)} cues from {origin}",
+            text_color=STATUS_SUCCESS,
+        )
+
     def load_local_video(self, path: str) -> None:
         self.source_path = path
         self.is_url_source = False

@@ -43,6 +43,18 @@
     "watermark_format": "Original (Same as input)",
     "watermark_quality": "High (Visually Lossless / CRF 18)",
     "watermark_save_in_source": true,
-    "watermark_output_dir": ""
+    "watermark_output_dir": "",
+    "whisper_model": "small",
+    "whisper_language": "auto",
+    "subtitle_words_per_block": 4,
+    "subtitle_chunk_seconds": 1800,
+    "subtitle_auto_save_srt": true,
+    "subtitle_skip_existing": false,
+    "term_corrections": {
+        "بلاتفورم": "plateforme",
+        "بريفيلج": "privilège",
+        "بيزنس مان": "businessman",
+        "ماركيتور": "marketeur"
+    }
 }
 

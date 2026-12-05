@@ -48,6 +48,7 @@ hiddenimports = [
     'core.watermark_worker',
     'core.online_trimmer',
     'core.viral_clipper',
+    'core.srt_extractor',
     'core.viral_export_worker',
     'core.worker',
     'core.downloader',
