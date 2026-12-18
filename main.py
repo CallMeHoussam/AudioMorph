@@ -8,7 +8,8 @@ yt-dlp update, then launches the CustomTkinter GUI.
 import sys
 import os
 import threading
-
+import ctypes
+ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("evoless.audiomorph.studio.2.4")
 # Ensure the project root is on sys.path (for dev and frozen builds)
 _PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 if _PROJECT_ROOT not in sys.path:
@@ -53,8 +54,57 @@ def _try_update_ytdlp() -> None:
         log.debug("yt-dlp auto-update skipped: %s", exc)
 
 
+def _run_subtitle_self_test(out_json: str, wav_path: str = "") -> int:
+    """Headless diagnostic verifying frozen onnxruntime, silero_vad, and faster-whisper."""
+    import json
+    report: dict = {"frozen": getattr(sys, "frozen", False), "ok": False}
+    try:
+        import onnxruntime  # type: ignore
+        import faster_whisper  # type: ignore
+        import ctranslate2  # type: ignore
+        import core.srt_extractor as se
+
+        assets_dir = os.path.join(os.path.dirname(faster_whisper.__file__), "assets")
+        vad_files = [fn for fn in os.listdir(assets_dir) if fn.endswith(".onnx")] if os.path.isdir(assets_dir) else []
+        backend_id, backend_label = se.detect_whisper_backend({})
+        report.update({
+            "onnxruntime_version": getattr(onnxruntime, "__version__", ""),
+            "has_onnxruntime_flag": bool(se._HAS_ONNXRUNTIME),
+            "vad_assets": vad_files,
+            "ctranslate2_version": getattr(ctranslate2, "__version__", ""),
+            "cuda_available": se._is_cuda_available(),
+            "backend_id": backend_id,
+            "backend_label": backend_label,
+        })
+        if wav_path and os.path.isfile(wav_path):
+            ext = se.SRTExtractor(settings={})
+            res = ext.extract(
+                source=wav_path,
+                is_url=False,
+                mode=se.MODE_PRECISION,
+                language="en",
+                model_size="medium",
+                words_per_block=4,
+            )
+            report["transcribed_cues"] = res.cues_count
+            report["transcribed_label"] = res.source_label
+            report["transcribed_srt"] = res.srt_text
+        report["ok"] = bool(se._HAS_ONNXRUNTIME and vad_files)
+    except Exception as exc:
+        report["error"] = repr(exc)
+    with open(out_json, "w", encoding="utf-8") as fh:
+        json.dump(report, fh, indent=2)
+    return 0 if report.get("ok") else 1
+
+
 def main() -> None:
     """Application entry point."""
+    if "--self-test-subtitles" in sys.argv:
+        idx = sys.argv.index("--self-test-subtitles")
+        out_json = sys.argv[idx + 1] if idx + 1 < len(sys.argv) else "subtitle_selftest.json"
+        wav_arg = sys.argv[idx + 2] if idx + 2 < len(sys.argv) else ""
+        sys.exit(_run_subtitle_self_test(out_json, wav_arg))
+
     log.info("AudioMorph starting...")
 
     # Background yt-dlp update (fire-and-forget)

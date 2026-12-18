@@ -581,20 +581,55 @@ _DLL_DIR_HANDLES: list[Any] = []
 _MODEL_CACHE_LOCK = threading.Lock()
 _WHISPER_MODEL_CACHE: dict[tuple[str, str, str], Any] = {}
 
+try:
+    import onnxruntime  # type: ignore  # noqa: F401
+    _HAS_ONNXRUNTIME = True
+except Exception:
+    _HAS_ONNXRUNTIME = False
 
-def _candidate_nvidia_dirs() -> list[str]:
-    """Return candidate `site-packages/nvidia` directories to scan for CUDA DLLs."""
-    candidates: list[str] = []
-    seen: set[str] = set()
+
+def _candidate_cuda_bin_dirs() -> list[str]:
+    """Return candidate directories containing NVIDIA CUDA runtime DLLs."""
+    bin_dirs: list[str] = []
+    seen_bins: set[str] = set()
+
+    def _add_bin(path: Optional[str]) -> None:
+        if not path or not os.path.isdir(path):
+            return
+        norm = os.path.normcase(os.path.abspath(path))
+        if norm not in seen_bins:
+            seen_bins.add(norm)
+            bin_dirs.append(path)
+
+    def _walk_nvidia(nv_dir: Optional[str]) -> None:
+        if not nv_dir or not os.path.isdir(nv_dir):
+            return
+        for root, dirs, _files in os.walk(nv_dir):
+            if "bin" in dirs:
+                _add_bin(os.path.join(root, "bin"))
+
+    # 1. PyInstaller frozen bundle directories (sys._MEIPASS and exe dir)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        _add_bin(os.path.join(meipass, "nvidia_bins"))
+        _walk_nvidia(os.path.join(meipass, "nvidia"))
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        _add_bin(os.path.join(exe_dir, "nvidia_bins"))
+        _add_bin(os.path.join(exe_dir, "_internal", "nvidia_bins"))
+
+    # 2. Active Python environment site-packages/nvidia/**/bin
+    nv_roots: list[str] = []
+    seen_roots: set[str] = set()
 
     def _add_site_root(root_path: Optional[str]) -> None:
         if not root_path:
             return
         nv_dir = os.path.join(root_path, "nvidia")
         norm = os.path.normcase(os.path.abspath(nv_dir))
-        if norm not in seen and os.path.isdir(nv_dir):
-            seen.add(norm)
-            candidates.append(nv_dir)
+        if norm not in seen_roots and os.path.isdir(nv_dir):
+            seen_roots.add(norm)
+            nv_roots.append(nv_dir)
 
     try:
         for sp in site.getsitepackages():
@@ -604,7 +639,7 @@ def _candidate_nvidia_dirs() -> list[str]:
 
     _add_site_root(os.path.join(sys.prefix, "Lib", "site-packages"))
 
-    if not candidates:
+    if not nv_roots and not bin_dirs:
         try:
             _add_site_root(site.getusersitepackages())
         except Exception:
@@ -614,21 +649,24 @@ def _candidate_nvidia_dirs() -> list[str]:
             if entry and os.path.basename(entry.rstrip("\\/")).lower() == "site-packages":
                 _add_site_root(entry)
 
-    # Also check Microsoft Store Python 3.13 local-packages fallback if active venv has none
-    if not candidates:
+    if not nv_roots and not bin_dirs:
         fallback_pkg = os.path.expandvars(
             r"%localappdata%\Packages\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\LocalCache\local-packages\Python313\site-packages"
         )
         _add_site_root(fallback_pkg)
 
-    return candidates
+    for nv_root in nv_roots:
+        _walk_nvidia(nv_root)
+
+    return bin_dirs
 
 
 def bootstrap_cuda_dlls(force: bool = False) -> list[str]:
     """
-    Scan `site-packages/nvidia/**/bin` for CUDA runtime DLLs (cuBLAS, cuDNN, NVRTC),
-    add them to PATH + `os.add_dll_directory`, and preload them via `ctypes.CDLL`
-    before importing `faster_whisper` / `ctranslate2`.
+    Scan frozen bundle (`sys._MEIPASS/nvidia_bins`) and `site-packages/nvidia/**/bin`
+    for CUDA runtime DLLs (cuBLAS, cuDNN, NVRTC), add them to PATH +
+    `os.add_dll_directory`, and preload them via `ctypes.CDLL` before importing
+    `faster_whisper` / `ctranslate2`.
     """
     global _CUDA_BOOTSTRAPPED
     with _CUDA_BOOTSTRAP_LOCK:
@@ -636,36 +674,27 @@ def bootstrap_cuda_dlls(force: bool = False) -> list[str]:
             return []
 
         loaded_dirs: list[str] = []
-        seen_bins: set[str] = set()
         current_path = os.environ.get("PATH", "")
 
-        for base_pkg in _candidate_nvidia_dirs():
-            for root, dirs, _files in os.walk(base_pkg):
-                if "bin" not in dirs:
-                    continue
-                bin_dir = os.path.join(root, "bin")
-                norm_bin = os.path.normcase(os.path.abspath(bin_dir))
-                if norm_bin in seen_bins or not os.path.isdir(bin_dir):
-                    continue
-                seen_bins.add(norm_bin)
-                loaded_dirs.append(bin_dir)
+        for bin_dir in _candidate_cuda_bin_dirs():
+            loaded_dirs.append(bin_dir)
 
-                if bin_dir not in current_path.split(os.pathsep):
-                    current_path = bin_dir + os.pathsep + current_path
-                    os.environ["PATH"] = current_path
+            if bin_dir not in current_path.split(os.pathsep):
+                current_path = bin_dir + os.pathsep + current_path
+                os.environ["PATH"] = current_path
 
-                if hasattr(os, "add_dll_directory"):
+            if hasattr(os, "add_dll_directory"):
+                try:
+                    _DLL_DIR_HANDLES.append(os.add_dll_directory(bin_dir))
+                except Exception:
+                    pass
+
+            for fname in os.listdir(bin_dir):
+                if fname.lower().endswith(".dll"):
                     try:
-                        _DLL_DIR_HANDLES.append(os.add_dll_directory(bin_dir))
+                        ctypes.CDLL(os.path.join(bin_dir, fname))
                     except Exception:
                         pass
-
-                for fname in os.listdir(bin_dir):
-                    if fname.lower().endswith(".dll"):
-                        try:
-                            ctypes.CDLL(os.path.join(bin_dir, fname))
-                        except Exception:
-                            pass
 
         _CUDA_BOOTSTRAPPED = True
         if loaded_dirs:
@@ -1484,6 +1513,9 @@ class SRTExtractor:
         time_offset = 0.0
         detected_lang = ""
         use_word_ts = words_per_block > 0
+        use_vad = bool(_HAS_ONNXRUNTIME)
+        if not use_vad:
+            log.warning("onnxruntime unavailable — running faster-whisper without Silero VAD filter.")
 
         for chunk_idx, (chunk_path, chunk_dur) in enumerate(chunks):
             self._check_cancelled()
@@ -1495,13 +1527,24 @@ class SRTExtractor:
 
             kwargs: dict[str, Any] = {
                 "beam_size": 5,
-                "vad_filter": True,
+                "vad_filter": use_vad,
                 "word_timestamps": use_word_ts,
             }
             if lang_code:
                 kwargs["language"] = lang_code
 
-            segments_iter, info = model.transcribe(chunk_path, **kwargs)
+            try:
+                segments_iter, info = model.transcribe(chunk_path, **kwargs)
+            except Exception as vad_exc:
+                err_low = str(vad_exc).lower()
+                if use_vad and ("onnxruntime" in err_low or "vad" in err_low or "silero" in err_low):
+                    log.warning("VAD filter failed (%s); retrying with vad_filter=False.", vad_exc)
+                    use_vad = False
+                    kwargs["vad_filter"] = False
+                    segments_iter, info = model.transcribe(chunk_path, **kwargs)
+                else:
+                    raise
+
             if not detected_lang:
                 detected_lang = getattr(info, "language", "") or ""
 

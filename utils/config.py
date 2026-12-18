@@ -18,6 +18,8 @@ from utils.logger import get_logger
 
 log = get_logger(__name__)
 
+APP_VERSION = "2.4.0"
+
 # ── Resolve project root (works both in source tree and PyInstaller bundle) ──
 if hasattr(sys, "_MEIPASS"):
     _PROJECT_ROOT = Path(sys._MEIPASS)
@@ -101,6 +103,23 @@ DEFAULT_SETTINGS: dict = {
     "subtitle_skip_existing": False,
     "subtitle_output_dir": "",
     "term_corrections": copy.deepcopy(DEFAULT_TERM_CORRECTIONS),
+    "raselkhit_provider": "Google Gemini",
+    "raselkhit_api_key": "",
+    "raselkhit_model": "gemini-3.5-flash-lite",
+    "raselkhit_custom_endpoint": "https://api.openai.com/v1/chat/completions",
+    "raselkhit_delay_sec": 4.0,
+    "raselkhit_save_mode": "alongside",
+    "raselkhit_alongside_suffix": "clean",
+    "raselkhit_skip_completed": True,
+    "raselkhit_auto_transcribe": True,
+    "raselkhit_last_dir": "",
+    "raselkhit_outputs": {
+        "clean_srt": True,
+        "hook_srt": False,
+        "plan_md": False,
+        "clickup_note": False,
+        "batch_summary": False,
+    },
     "viral_target_duration": "Reel/TikTok (30–60s)",
     "viral_clip_count": 5,
     "viral_sentence_guard": True,
@@ -131,6 +150,9 @@ def _merge_defaults(settings: dict) -> dict:
         merged["watermark_active_preset"] = next(iter(normalized_presets))
     if not isinstance(merged.get("term_corrections"), dict):
         merged["term_corrections"] = copy.deepcopy(DEFAULT_TERM_CORRECTIONS)
+    raw_out = merged.get("raselkhit_outputs")
+    default_out = copy.deepcopy(DEFAULT_SETTINGS["raselkhit_outputs"])
+    merged["raselkhit_outputs"] = {**default_out, **(raw_out if isinstance(raw_out, dict) else {})}
     return merged
 
 

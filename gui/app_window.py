@@ -144,7 +144,7 @@ class AudioMorphApp(_BaseWindow):
     def __init__(self) -> None:
         super().__init__()
         ctk.set_appearance_mode("dark")
-        self.title("AudioMorph Studio v2.3.0 • Created by Evoless")
+        self.title("AudioMorph Studio v2.4.0 • Created by Evoless")
         try:
             self.iconbitmap(get_icon_path())
         except Exception:

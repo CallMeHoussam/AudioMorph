@@ -1,16 +1,10 @@
 """
-AI Subtitles Studio Widget — GPU-Accelerated Batch URL & Local Media -> Clean SRT Extractor.
+AI Subtitles Studio — Mode-Based Workspace (Obsidian Edition).
 
-Follows AudioMorph's Obsidian (#09090D / #13131C) and Royal Amethyst (#6D28D9)
-design system. Features:
-1. Direct Video URL subtitle extraction (YouTube, Twitch, Kick, TikTok, etc.)
-   with fast caption probing & rolling-caption deduplication + audio-only AI fallback.
-2. Multi-file & multi-URL batch queue powered by `faster-whisper` (`int8_float16`
-   CUDA GPU with cached model reuse across queue items and 30-minute FFmpeg chunking).
-3. Configurable `Words / Block` (`-w`) grouping with orphan-word merging, plus
-   custom `term_corrections` dictionary modal saved in `settings.json`.
-4. Automatic `<source_dir>/srt/<video_name>.srt` export with `Skip if .srt exists`,
-   live monospace SRT editor, `Open srt/` toast, and 1-click Viral Clipper handoff.
+Entry Hub presents 3 uncluttered workflows:
+1. From Video URL       — Extract/generate SRT captions from YouTube, TikTok, Instagram, X, Kick.
+2. Local GPU Transcribe — Batch transcribe local video/audio files via faster-whisper (CUDA).
+3. AI Batch Correction  — Raselkhit daily-folder matching, multi-provider AI correction & planning.
 """
 
 from __future__ import annotations
@@ -52,6 +46,7 @@ from core.srt_extractor import (
     save_srt_to_target,
 )
 from gui.icons import get_icon
+from gui.raselkhit_batch_view import RaselkhitBatchView
 from gui.theme import (
     ACCENT_GLOW,
     ACCENT_HOVER,
@@ -88,8 +83,10 @@ from utils.validators import is_valid_url, platform_display_name
 
 log = get_logger(__name__)
 
-_TAB_URL = "🔗 From Video URL"
-_TAB_FILE = "📁 From Local File"
+_MODE_HUB = "hub"
+_MODE_URL = "url"
+_MODE_LOCAL = "local"
+_MODE_RASELKHIT = "raselkhit"
 
 _MEDIA_EXTENSIONS = {
     ".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v",
@@ -105,10 +102,7 @@ _MEDIA_FILETYPES = [
 
 _PLACEHOLDER_HINT = (
     "Generated or extracted .SRT subtitles will appear here.\n\n"
-    "• Batch Queue: Select multiple local video/audio files or add multiple URLs — the GPU\n"
-    "  Whisper model loads once and processes every item sequentially.\n"
-    "• Smart Export: Completed items automatically save to <source_folder>/srt/<name>.srt.\n"
-    "• Words / Block: Choose 2–6 words per block (with orphan-word merging) or Full Sentences."
+    "Click any completed queue item on the left to inspect, edit, export, or send to Viral Clipper."
 )
 
 
@@ -119,7 +113,7 @@ class _SubtitleQueueItem:
     is_url: bool
     title: str
     meta_badge: str
-    status: str = "queued"  # queued | working | done | skipped | error | cancelled
+    status: str = "queued"
     status_text: str = "Queued"
     progress: float = 0.0
     srt_text: str = ""
@@ -163,7 +157,7 @@ class _WhisperApiDialog(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             shell,
-            text="Optional: Enables ultra-fast cloud transcription when local GPU libraries are unavailable.",
+            text="Optional cloud transcription endpoint when local GPU Whisper is unavailable.",
             font=(FONT_FAMILY, 11),
             text_color=TEXT_SECONDARY,
             wraplength=435,
@@ -356,8 +350,9 @@ class _DictionaryDialog(ctk.CTkToplevel):
             justify="left",
         ).pack(anchor="w", pady=(2, 0))
 
-        # Add replacement row
-        add_row = ctk.CTkFrame(shell, fg_color=BG_CARD, corner_radius=RADIUS_CARD, border_width=1, border_color=BORDER_SUBTLE)
+        add_row = ctk.CTkFrame(
+            shell, fg_color=BG_CARD, corner_radius=RADIUS_CARD, border_width=1, border_color=BORDER_SUBTLE
+        )
         add_row.grid(row=1, column=0, sticky="ew", padx=16, pady=(4, 10))
         add_row.grid_columnconfigure(0, weight=1)
         add_row.grid_columnconfigure(2, weight=1)
@@ -399,7 +394,6 @@ class _DictionaryDialog(ctk.CTkToplevel):
             command=self._add_term,
         ).grid(row=0, column=3, padx=(0, 10), pady=10)
 
-        # Scrollable entries list
         self.terms_scroll = ctk.CTkScrollableFrame(
             shell,
             fg_color=BG_INPUT,
@@ -412,7 +406,6 @@ class _DictionaryDialog(ctk.CTkToplevel):
         self.terms_scroll.grid(row=2, column=0, sticky="nsew", padx=16, pady=(0, 12))
         self.terms_scroll.grid_columnconfigure(0, weight=1)
 
-        # Footer buttons
         btn_row = ctk.CTkFrame(shell, fg_color="transparent")
         btn_row.grid(row=3, column=0, sticky="ew", padx=16, pady=(0, 14))
 
@@ -458,7 +451,7 @@ class _DictionaryDialog(ctk.CTkToplevel):
         if not self._terms:
             ctk.CTkLabel(
                 self.terms_scroll,
-                text="No custom replacements configured yet. Add a wrong → right pair above.",
+                text="No custom replacements configured yet.",
                 font=(FONT_FAMILY, 11),
                 text_color=TEXT_MUTED,
             ).pack(pady=36)
@@ -477,26 +470,15 @@ class _DictionaryDialog(ctk.CTkToplevel):
             row.grid_columnconfigure(2, weight=1)
 
             ctk.CTkLabel(
-                row,
-                text=wrong,
-                font=(FONT_FAMILY, 12, "bold"),
-                text_color=TEXT_PRIMARY,
-                anchor="w",
+                row, text=wrong, font=(FONT_FAMILY, 12, "bold"), text_color=TEXT_PRIMARY, anchor="w"
             ).grid(row=0, column=0, sticky="ew", padx=(12, 6), pady=8)
 
             ctk.CTkLabel(
-                row,
-                text="→",
-                font=(FONT_FAMILY, 12, "bold"),
-                text_color=ACCENT_TEXT,
+                row, text="→", font=(FONT_FAMILY, 12, "bold"), text_color=ACCENT_TEXT
             ).grid(row=0, column=1, padx=4)
 
             ctk.CTkLabel(
-                row,
-                text=right,
-                font=(FONT_MONO, 12, "bold"),
-                text_color=STATUS_SUCCESS,
-                anchor="w",
+                row, text=right, font=(FONT_MONO, 12, "bold"), text_color=STATUS_SUCCESS, anchor="w"
             ).grid(row=0, column=2, sticky="ew", padx=(8, 6), pady=8)
 
             ctk.CTkButton(
@@ -560,7 +542,6 @@ class _SubtitleQueueCard(ctk.CTkFrame):
         self.item_id = item.item_id
         self._on_select = on_select
         self._on_remove = on_remove
-        self._selected = False
 
         self.grid_columnconfigure(0, weight=1)
 
@@ -640,7 +621,6 @@ class _SubtitleQueueCard(ctk.CTkFrame):
         self.update_from_item(item, selected=False)
 
     def set_selected(self, selected: bool) -> None:
-        self._selected = selected
         self.configure(
             border_color=ACCENT_GLOW if selected else BORDER_SUBTLE,
             border_width=2 if selected else 1,
@@ -674,11 +654,95 @@ class _SubtitleQueueCard(ctk.CTkFrame):
         self.btn_remove.configure(state="disabled" if item.status == "working" else "normal")
 
 
+class _ModeCard(ctk.CTkFrame):
+    """Clickable Obsidian launcher card for the AI Subtitles Studio Entry Hub."""
+
+    def __init__(
+        self,
+        master,
+        icon_name: str,
+        title: str,
+        description: str,
+        on_click: Callable[[], None],
+    ) -> None:
+        super().__init__(
+            master,
+            fg_color=BG_PANEL,
+            corner_radius=RADIUS_PANEL,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            cursor="hand2",
+        )
+        self._on_click = on_click
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(2, weight=1)
+
+        top_row = ctk.CTkFrame(self, fg_color="transparent")
+        top_row.grid(row=0, column=0, sticky="ew", padx=22, pady=(22, 16))
+        top_row.grid_columnconfigure(1, weight=1)
+
+        icon_box = ctk.CTkLabel(
+            top_row,
+            text="",
+            image=get_icon(icon_name, size=24, color=TEXT_PRIMARY, accent=ACCENT_TEXT),
+            width=46,
+            height=46,
+            fg_color=ACCENT_SOFT_BG,
+            corner_radius=12,
+        )
+        icon_box.grid(row=0, column=0, sticky="w")
+
+        lbl_arrow = ctk.CTkLabel(
+            top_row,
+            text="→",
+            font=(FONT_FAMILY, 18, "bold"),
+            text_color=TEXT_MUTED,
+        )
+        lbl_arrow.grid(row=0, column=1, sticky="e")
+
+        lbl_title = ctk.CTkLabel(
+            self,
+            text=title,
+            font=(FONT_FAMILY, 16, "bold"),
+            text_color=TEXT_PRIMARY,
+            anchor="w",
+        )
+        lbl_title.grid(row=1, column=0, sticky="ew", padx=22, pady=(0, 8))
+
+        lbl_desc = ctk.CTkLabel(
+            self,
+            text=description,
+            font=(FONT_FAMILY, 12),
+            text_color=TEXT_SECONDARY,
+            anchor="nw",
+            justify="left",
+            wraplength=255,
+        )
+        lbl_desc.grid(row=2, column=0, sticky="new", padx=22, pady=(0, 24))
+
+        widgets = [self, top_row, icon_box, lbl_arrow, lbl_title, lbl_desc]
+
+        def _enter(_e=None) -> None:
+            self.configure(fg_color=BG_CARD, border_color=ACCENT_PRIMARY)
+            lbl_arrow.configure(text_color=ACCENT_TEXT)
+
+        def _leave(_e=None) -> None:
+            self.configure(fg_color=BG_PANEL, border_color=BORDER_SUBTLE)
+            lbl_arrow.configure(text_color=TEXT_MUTED)
+
+        for w in widgets:
+            w.bind("<Button-1>", lambda _e: self._on_click())
+            w.bind("<Enter>", _enter)
+            w.bind("<Leave>", _leave)
+
+
 class SubtitleWidget(ctk.CTkFrame):
     """
-    Flagship AI Subtitles Studio — Multi-file & Multi-URL GPU Batch Queue,
-    Word-Block Control, Custom Term Dictionary, Auto `srt/` Export,
-    interactive monospace editor, and Viral Clipper handoff.
+    Mode-Based AI Subtitles Studio:
+    - Hub View: 3 clean clickable mode cards
+    - Dedicated View 1: From Video URL
+    - Dedicated View 2: Local GPU Transcribe
+    - Dedicated View 3: AI Batch Correction (Raselkhit)
     """
 
     def __init__(
@@ -701,7 +765,7 @@ class SubtitleWidget(ctk.CTkFrame):
         self.filepath: Optional[str] = None
         self.temp_dir: Optional[str] = None
 
-        self._active_tab: str = _TAB_URL
+        self._current_mode: str = _MODE_HUB
         self._last_result: Optional[SRTExtractionResult] = None
         self._active_extractor: Optional[SRTExtractor] = None
         self._is_extracting: bool = False
@@ -716,13 +780,19 @@ class SubtitleWidget(ctk.CTkFrame):
         self._last_saved_folder: str = ""
         self._toast_after_id: Optional[str] = None
 
-        self._build_ui()
-        self._refresh_backend_badge()
+        self.grid_rowconfigure(0, weight=1)
+        self.grid_columnconfigure(0, weight=1)
 
-    def _ensure_temp_dir(self) -> str:
-        if not self.temp_dir or not os.path.isdir(self.temp_dir):
-            self.temp_dir = tempfile.mkdtemp(prefix="audiomorph_subs_")
-        return self.temp_dir
+        self._build_hub_view()
+        self._build_transcribe_view()
+        self.raselkhit_view = RaselkhitBatchView(
+            self,
+            settings=self.settings,
+            on_back=lambda: self._show_mode(_MODE_HUB),
+        )
+
+        self._refresh_backend_badge()
+        self._show_mode(_MODE_HUB)
 
     def cleanup(self) -> None:
         """Cancel active jobs, release GPU model cache, and clean up temporary directories."""
@@ -734,6 +804,8 @@ class SubtitleWidget(ctk.CTkFrame):
                 pass
         self._is_extracting = False
         self._polling_active = False
+        if hasattr(self, "raselkhit_view"):
+            self.raselkhit_view.cleanup()
         clear_whisper_model_cache()
         if self.temp_dir and os.path.isdir(self.temp_dir):
             shutil.rmtree(self.temp_dir, ignore_errors=True)
@@ -743,6 +815,7 @@ class SubtitleWidget(ctk.CTkFrame):
         """Return inner widgets accepting local drag-and-drop."""
         targets = [
             self,
+            self.hub_view,
             self.file_dropzone,
             self.lbl_selected_file,
             self.queue_scroll,
@@ -750,19 +823,131 @@ class SubtitleWidget(ctk.CTkFrame):
             self.lbl_queue_empty,
             self.srt_textbox,
         ]
+        if hasattr(self, "raselkhit_view"):
+            targets.extend(self.raselkhit_view.get_dnd_targets())
         return [t for t in targets if t is not None]
 
     # ══════════════════════════════════════════════════════════════════════════
-    #  UI Construction
+    #  Entry Hub (3 Mode Cards)
     # ══════════════════════════════════════════════════════════════════════════
 
-    def _build_ui(self) -> None:
-        self.grid_rowconfigure(3, weight=1)
-        self.grid_columnconfigure(0, weight=1)
+    def _build_hub_view(self) -> None:
+        self.hub_view = ctk.CTkFrame(self, fg_color="transparent")
+        self.hub_view.grid_columnconfigure(0, weight=1)
+        self.hub_view.grid_rowconfigure(1, weight=1)
 
-        # ── 1. Top Studio Header Card ────────────────────────────────────────
+        # Clean Header
         hdr = ctk.CTkFrame(
-            self,
+            self.hub_view,
+            fg_color=BG_PANEL,
+            corner_radius=RADIUS_PANEL,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+        )
+        hdr.grid(row=0, column=0, sticky="ew", pady=(0, 20))
+        hdr.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(
+            hdr,
+            text="",
+            image=get_icon("subtitles", size=22, color=TEXT_PRIMARY, accent=ACCENT_TEXT),
+            width=40,
+            height=40,
+            fg_color=ACCENT_SOFT_BG,
+            corner_radius=10,
+        ).grid(row=0, column=0, padx=(16, 12), pady=14)
+
+        hdr_txt = ctk.CTkFrame(hdr, fg_color="transparent")
+        hdr_txt.grid(row=0, column=1, sticky="ew", pady=12)
+        ctk.CTkLabel(
+            hdr_txt,
+            text="AI Subtitles Studio",
+            font=(FONT_FAMILY, 17, "bold"),
+            text_color=TEXT_PRIMARY,
+            anchor="w",
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            hdr_txt,
+            text="Select a subtitle workflow",
+            font=(FONT_FAMILY, 12),
+            text_color=TEXT_SECONDARY,
+            anchor="w",
+        ).pack(anchor="w")
+
+        self.lbl_hub_engine = ctk.CTkLabel(
+            hdr,
+            text="Engine: Checking…",
+            font=(FONT_MONO, 10, "bold"),
+            text_color=ACCENT_TEXT,
+            fg_color=ACCENT_SOFT_BG,
+            corner_radius=8,
+            padx=12,
+            pady=5,
+        )
+        self.lbl_hub_engine.grid(row=0, column=2, padx=16, pady=14)
+
+        # Centered 3-Card Grid
+        cards_wrap = ctk.CTkFrame(self.hub_view, fg_color="transparent")
+        cards_wrap.grid(row=1, column=0, sticky="nsew")
+        cards_wrap.grid_rowconfigure(0, weight=1)
+        cards_wrap.grid_rowconfigure(2, weight=2)
+        cards_wrap.grid_columnconfigure((0, 1, 2), weight=1)
+
+        _ModeCard(
+            cards_wrap,
+            icon_name="download",
+            title="From Video URL",
+            description="Extract or generate SRT captions from YouTube, TikTok, Instagram, X, or Kick links.",
+            on_click=lambda: self._show_mode(_MODE_URL),
+        ).grid(row=1, column=0, sticky="nsew", padx=(0, 12), ipady=10)
+
+        _ModeCard(
+            cards_wrap,
+            icon_name="subtitles",
+            title="Local GPU Transcribe",
+            description="Batch transcribe local video/audio files using faster-whisper (CUDA) with word-level pacing.",
+            on_click=lambda: self._show_mode(_MODE_LOCAL),
+        ).grid(row=1, column=1, sticky="nsew", padx=6, ipady=10)
+
+        _ModeCard(
+            cards_wrap,
+            icon_name="ai_tools",
+            title="AI Batch Correction (Raselkhit)",
+            description="Import an existing batch folder, match videos with srt/ and task .md files, and run AI-powered Darija/French/English correction and planning.",
+            on_click=lambda: self._show_mode(_MODE_RASELKHIT),
+        ).grid(row=1, column=2, sticky="nsew", padx=(12, 0), ipady=10)
+
+    def _show_mode(self, mode: str) -> None:
+        if mode != self._current_mode and self._is_extracting:
+            if not messagebox.askyesno("Extraction Active", "Cancel active transcription and switch mode?"):
+                return
+            self.cancel_extraction()
+
+        self._current_mode = mode
+        self.hub_view.grid_forget()
+        self.transcribe_view.grid_forget()
+        self.raselkhit_view.grid_forget()
+
+        if mode == _MODE_HUB:
+            self.hub_view.grid(row=0, column=0, sticky="nsew")
+        elif mode == _MODE_RASELKHIT:
+            self.raselkhit_view.grid(row=0, column=0, sticky="nsew")
+        else:
+            self.transcribe_view.grid(row=0, column=0, sticky="nsew")
+            self._configure_transcribe_submode(mode)
+
+    # ══════════════════════════════════════════════════════════════════════════
+    #  Dedicated URL & Local GPU Transcribe Workspace
+    # ══════════════════════════════════════════════════════════════════════════
+
+    def _build_transcribe_view(self) -> None:
+        self.transcribe_view = ctk.CTkFrame(self, fg_color="transparent")
+        self.transcribe_view.grid_rowconfigure(3, weight=1)
+        self.transcribe_view.grid_columnconfigure(0, weight=1)
+
+        # ── 1. Header with Back to Modes ─────────────────────────────────────
+        hdr = ctk.CTkFrame(
+            self.transcribe_view,
             fg_color=BG_PANEL,
             corner_radius=RADIUS_PANEL,
             border_width=1,
@@ -771,36 +956,43 @@ class SubtitleWidget(ctk.CTkFrame):
         hdr.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         hdr.grid_columnconfigure(1, weight=1)
 
-        icon_tile = ctk.CTkLabel(
+        self.btn_back_modes = ctk.CTkButton(
             hdr,
-            text="",
-            image=get_icon("subtitles", size=22, color=TEXT_PRIMARY, accent=ACCENT_TEXT),
-            width=40,
-            height=40,
-            fg_color=ACCENT_SOFT_BG,
-            corner_radius=10,
+            text="← Back to Modes",
+            height=32,
+            width=124,
+            corner_radius=8,
+            font=(FONT_FAMILY, 11, "bold"),
+            fg_color=BG_CARD,
+            hover_color=BG_CARD_HOVER,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            text_color=TEXT_PRIMARY,
+            command=lambda: self._show_mode(_MODE_HUB),
         )
-        icon_tile.grid(row=0, column=0, padx=(14, 12), pady=10)
+        self.btn_back_modes.grid(row=0, column=0, padx=(12, 12), pady=10)
 
         hdr_text = ctk.CTkFrame(hdr, fg_color="transparent")
         hdr_text.grid(row=0, column=1, sticky="ew", pady=8)
-        ctk.CTkLabel(
+        self.lbl_view_title = ctk.CTkLabel(
             hdr_text,
-            text="AI Subtitles Studio",
-            font=(FONT_FAMILY, 16, "bold"),
+            text="Local GPU Transcribe",
+            font=(FONT_FAMILY, 15, "bold"),
             text_color=TEXT_PRIMARY,
             anchor="w",
-        ).pack(anchor="w")
-        ctk.CTkLabel(
+        )
+        self.lbl_view_title.pack(anchor="w")
+        self.lbl_view_subtitle = ctk.CTkLabel(
             hdr_text,
-            text="Batch GPU transcription, word-level pacing & automatic source/srt/ export",
+            text="",
             font=(FONT_FAMILY, 11),
             text_color=TEXT_SECONDARY,
             anchor="w",
-        ).pack(anchor="w")
+        )
+        self.lbl_view_subtitle.pack(anchor="w")
 
         hdr_right = ctk.CTkFrame(hdr, fg_color="transparent")
-        hdr_right.grid(row=0, column=2, padx=14, pady=10)
+        hdr_right.grid(row=0, column=2, padx=12, pady=10)
 
         self.lbl_backend_badge = ctk.CTkLabel(
             hdr_right,
@@ -816,10 +1008,10 @@ class SubtitleWidget(ctk.CTkFrame):
 
         self.btn_dictionary = ctk.CTkButton(
             hdr_right,
-            text="📖 Dictionary",
+            text="Dictionary",
             height=32,
-            width=108,
-            corner_radius=9,
+            width=96,
+            corner_radius=8,
             font=(FONT_FAMILY, 11, "bold"),
             fg_color=BG_CARD,
             hover_color=BG_CARD_HOVER,
@@ -832,10 +1024,10 @@ class SubtitleWidget(ctk.CTkFrame):
 
         ctk.CTkButton(
             hdr_right,
-            text="⚙ Whisper API",
+            text="Whisper API",
             height=32,
-            width=112,
-            corner_radius=9,
+            width=102,
+            corner_radius=8,
             font=(FONT_FAMILY, 11, "bold"),
             fg_color=BG_CARD,
             hover_color=BG_CARD_HOVER,
@@ -845,9 +1037,9 @@ class SubtitleWidget(ctk.CTkFrame):
             command=self._open_api_dialog,
         ).pack(side="left")
 
-        # ── 2. Top Source Switcher & Extraction Controls Card ────────────────
+        # ── 2. Dedicated Input & Controls Card ───────────────────────────────
         source_card = ctk.CTkFrame(
-            self,
+            self.transcribe_view,
             fg_color=BG_PANEL,
             corner_radius=RADIUS_PANEL,
             border_width=1,
@@ -856,68 +1048,12 @@ class SubtitleWidget(ctk.CTkFrame):
         source_card.grid(row=1, column=0, sticky="ew", pady=(0, 10))
         source_card.grid_columnconfigure(0, weight=1)
 
-        tab_row = ctk.CTkFrame(source_card, fg_color="transparent")
-        tab_row.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 8))
-        tab_row.grid_columnconfigure(1, weight=1)
-
-        self.seg_source = ctk.CTkSegmentedButton(
-            tab_row,
-            values=[_TAB_URL, _TAB_FILE],
-            height=34,
-            font=(FONT_FAMILY, 12, "bold"),
-            fg_color=BG_INPUT,
-            selected_color=ACCENT_PRIMARY,
-            selected_hover_color=ACCENT_HOVER,
-            unselected_color=BG_CARD,
-            unselected_hover_color=BG_CARD_HOVER,
-            text_color=TEXT_PRIMARY,
-            command=self._on_source_tab_change,
-        )
-        self.seg_source.set(_TAB_URL)
-        self.seg_source.grid(row=0, column=0, sticky="w")
-
-        export_toggles = ctk.CTkFrame(tab_row, fg_color="transparent")
-        export_toggles.grid(row=0, column=1, sticky="e")
-
-        self.var_skip_existing = ctk.BooleanVar(
-            value=bool(self.settings.get("subtitle_skip_existing", False))
-        )
-        self.chk_skip_existing = ctk.CTkCheckBox(
-            export_toggles,
-            text="Skip if .srt exists",
-            variable=self.var_skip_existing,
-            font=(FONT_FAMILY, 11),
-            text_color=TEXT_SECONDARY,
-            fg_color=ACCENT_PRIMARY,
-            hover_color=ACCENT_HOVER,
-            checkbox_width=18,
-            checkbox_height=18,
-            command=self._on_skip_existing_changed,
-        )
-        self.chk_skip_existing.pack(side="right", padx=(14, 0))
-
-        self.var_auto_save = ctk.BooleanVar(
-            value=bool(self.settings.get("subtitle_auto_save_srt", True))
-        )
-        self.switch_auto_save = ctk.CTkSwitch(
-            export_toggles,
-            text="Auto-Save to source/srt/",
-            variable=self.var_auto_save,
-            font=(FONT_FAMILY, 11, "bold"),
-            text_color=TEXT_PRIMARY,
-            progress_color=ACCENT_PRIMARY,
-            button_color=TEXT_PRIMARY,
-            button_hover_color=ACCENT_TEXT,
-            command=self._on_auto_save_changed,
-        )
-        self.switch_auto_save.pack(side="right")
-
-        # Dynamic Input Container (URL vs Local File)
+        # Input Container (swaps cleanly between URL-only and Local-File-only)
         self.input_container = ctk.CTkFrame(source_card, fg_color="transparent")
-        self.input_container.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 8))
+        self.input_container.grid(row=0, column=0, sticky="ew", padx=14, pady=(12, 8))
         self.input_container.grid_columnconfigure(0, weight=1)
 
-        # Tab 1: URL Panel
+        # URL Input Row
         self.url_panel = ctk.CTkFrame(self.input_container, fg_color="transparent")
         self.url_panel.grid_columnconfigure(0, weight=1)
 
@@ -964,7 +1100,7 @@ class SubtitleWidget(ctk.CTkFrame):
         )
         self.btn_url_fetch.grid(row=0, column=2)
 
-        # Tab 2: Local File Multi-Select Dropzone Panel
+        # Local File Multi-Select Row
         self.file_panel = ctk.CTkFrame(self.input_container, fg_color="transparent")
         self.file_panel.grid_columnconfigure(0, weight=1)
 
@@ -991,7 +1127,7 @@ class SubtitleWidget(ctk.CTkFrame):
 
         self.lbl_selected_file = ctk.CTkLabel(
             self.file_dropzone,
-            text="Drag & drop video/audio files here, or click to select multiple (.mp4, .mkv, .mov, .webm, .mp3, .wav, .m4a)",
+            text="Drag & drop video/audio files here, or click to select multiple",
             font=(FONT_FAMILY, 11),
             text_color=TEXT_SECONDARY,
             anchor="w",
@@ -1032,9 +1168,7 @@ class SubtitleWidget(ctk.CTkFrame):
         )
         self.btn_file_generate.grid(row=0, column=2)
 
-        self.url_panel.grid(row=0, column=0, sticky="ew")
-
-        # Extraction Controls Bar (4 columns: Mode, Language, Model, Words / Block)
+        # Controls Bar
         ctrl_bar = ctk.CTkFrame(
             source_card,
             fg_color=BG_CARD,
@@ -1042,17 +1176,16 @@ class SubtitleWidget(ctk.CTkFrame):
             border_width=1,
             border_color=BORDER_SUBTLE,
         )
-        ctrl_bar.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 10))
+        ctrl_bar.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 8))
         ctrl_bar.grid_columnconfigure((0, 1, 2, 3), weight=1)
 
-        # Col 0: Mode Dropdown
-        col_mode = ctk.CTkFrame(ctrl_bar, fg_color="transparent")
-        col_mode.grid(row=0, column=0, sticky="ew", padx=(10, 6), pady=8)
+        self.col_mode = ctk.CTkFrame(ctrl_bar, fg_color="transparent")
+        self.col_mode.grid(row=0, column=0, sticky="ew", padx=(10, 6), pady=8)
         ctk.CTkLabel(
-            col_mode, text="EXTRACTION MODE", font=(FONT_FAMILY, 9, "bold"), text_color=TEXT_MUTED, anchor="w"
+            self.col_mode, text="EXTRACTION MODE", font=(FONT_FAMILY, 9, "bold"), text_color=TEXT_MUTED, anchor="w"
         ).pack(fill="x", pady=(0, 3))
         self.mode_menu = ctk.CTkOptionMenu(
-            col_mode,
+            self.col_mode,
             values=[MODE_SMART, MODE_PRECISION],
             height=32,
             corner_radius=8,
@@ -1064,7 +1197,6 @@ class SubtitleWidget(ctk.CTkFrame):
         self.mode_menu.set(MODE_SMART)
         self.mode_menu.pack(fill="x")
 
-        # Col 1: Language Dropdown
         col_lang = ctk.CTkFrame(ctrl_bar, fg_color="transparent")
         col_lang.grid(row=0, column=1, sticky="ew", padx=6, pady=8)
         ctk.CTkLabel(
@@ -1089,15 +1221,10 @@ class SubtitleWidget(ctk.CTkFrame):
         self.lang_menu.set(default_lang_label)
         self.lang_menu.pack(fill="x")
 
-        # Col 2: Whisper Model Size
         col_model = ctk.CTkFrame(ctrl_bar, fg_color="transparent")
         col_model.grid(row=0, column=2, sticky="ew", padx=6, pady=8)
         ctk.CTkLabel(
-            col_model,
-            text="WHISPER MODEL",
-            font=(FONT_FAMILY, 9, "bold"),
-            text_color=TEXT_MUTED,
-            anchor="w",
+            col_model, text="WHISPER MODEL", font=(FONT_FAMILY, 9, "bold"), text_color=TEXT_MUTED, anchor="w"
         ).pack(fill="x", pady=(0, 3))
         self.model_menu = ctk.CTkOptionMenu(
             col_model,
@@ -1118,15 +1245,10 @@ class SubtitleWidget(ctk.CTkFrame):
         self.model_menu.set(default_model_label)
         self.model_menu.pack(fill="x")
 
-        # Col 3: Words / Block (-w)
         col_words = ctk.CTkFrame(ctrl_bar, fg_color="transparent")
         col_words.grid(row=0, column=3, sticky="ew", padx=(6, 10), pady=8)
         ctk.CTkLabel(
-            col_words,
-            text="WORDS / BLOCK",
-            font=(FONT_FAMILY, 9, "bold"),
-            text_color=TEXT_MUTED,
-            anchor="w",
+            col_words, text="WORDS / BLOCK", font=(FONT_FAMILY, 9, "bold"), text_color=TEXT_MUTED, anchor="w"
         ).pack(fill="x", pady=(0, 3))
         self.words_menu = ctk.CTkOptionMenu(
             col_words,
@@ -1149,9 +1271,46 @@ class SubtitleWidget(ctk.CTkFrame):
         self.words_menu.set(default_wpb_label)
         self.words_menu.pack(fill="x")
 
-        # ── 3. Live Progress & Status Pill Bar ───────────────────────────────
+        # Export Toggles Row
+        toggles_row = ctk.CTkFrame(source_card, fg_color="transparent")
+        toggles_row.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 10))
+
+        self.var_auto_save = ctk.BooleanVar(
+            value=bool(self.settings.get("subtitle_auto_save_srt", True))
+        )
+        self.switch_auto_save = ctk.CTkSwitch(
+            toggles_row,
+            text="Auto-Save to source/srt/",
+            variable=self.var_auto_save,
+            font=(FONT_FAMILY, 11, "bold"),
+            text_color=TEXT_PRIMARY,
+            progress_color=ACCENT_PRIMARY,
+            button_color=TEXT_PRIMARY,
+            button_hover_color=ACCENT_TEXT,
+            command=self._on_auto_save_changed,
+        )
+        self.switch_auto_save.pack(side="left")
+
+        self.var_skip_existing = ctk.BooleanVar(
+            value=bool(self.settings.get("subtitle_skip_existing", False))
+        )
+        self.chk_skip_existing = ctk.CTkCheckBox(
+            toggles_row,
+            text="Skip if .srt exists",
+            variable=self.var_skip_existing,
+            font=(FONT_FAMILY, 11),
+            text_color=TEXT_SECONDARY,
+            fg_color=ACCENT_PRIMARY,
+            hover_color=ACCENT_HOVER,
+            checkbox_width=18,
+            checkbox_height=18,
+            command=self._on_skip_existing_changed,
+        )
+        self.chk_skip_existing.pack(side="left", padx=(18, 0))
+
+        # ── 3. Progress & Status Pill Bar ────────────────────────────────────
         status_bar = ctk.CTkFrame(
-            self,
+            self.transcribe_view,
             fg_color=BG_PANEL,
             corner_radius=RADIUS_CARD,
             border_width=1,
@@ -1174,7 +1333,7 @@ class SubtitleWidget(ctk.CTkFrame):
 
         self.lbl_progress_msg = ctk.CTkLabel(
             status_bar,
-            text="Add video URLs or select multiple local media files to start batch transcription.",
+            text="Ready.",
             font=(FONT_FAMILY, 11),
             text_color=TEXT_SECONDARY,
             anchor="w",
@@ -1205,14 +1364,13 @@ class SubtitleWidget(ctk.CTkFrame):
             command=self.cancel_extraction,
         )
 
-        # ── 4. Split Workspace: Subtitles Batch Queue + Interactive SRT Editor ─
-        workspace = ctk.CTkFrame(self, fg_color="transparent")
+        # ── 4. Split Workspace: Queue + SRT Editor ───────────────────────────
+        workspace = ctk.CTkFrame(self.transcribe_view, fg_color="transparent")
         workspace.grid(row=3, column=0, sticky="nsew", pady=(0, 10))
         workspace.grid_rowconfigure(0, weight=1)
         workspace.grid_columnconfigure(0, weight=2, minsize=340)
         workspace.grid_columnconfigure(1, weight=3, minsize=460)
 
-        # Left Panel: Subtitles Queue
         queue_card = ctk.CTkFrame(
             workspace,
             fg_color=BG_PANEL,
@@ -1229,10 +1387,7 @@ class SubtitleWidget(ctk.CTkFrame):
         q_hdr.grid_columnconfigure(1, weight=1)
 
         ctk.CTkLabel(
-            q_hdr,
-            text="SUBTITLES QUEUE",
-            font=(FONT_FAMILY, 10, "bold"),
-            text_color=TEXT_MUTED,
+            q_hdr, text="QUEUE", font=(FONT_FAMILY, 10, "bold"), text_color=TEXT_MUTED
         ).grid(row=0, column=0, sticky="w")
 
         self.lbl_queue_count = ctk.CTkLabel(
@@ -1277,14 +1432,13 @@ class SubtitleWidget(ctk.CTkFrame):
 
         self.lbl_queue_empty = ctk.CTkLabel(
             self.queue_scroll,
-            text="Queue is empty.\n\nSelect multiple videos/audio files,\ndrop them here, or add URLs above.",
+            text="Queue is empty.",
             font=(FONT_FAMILY, 11),
             text_color=TEXT_MUTED,
             justify="center",
         )
         self.lbl_queue_empty.grid(row=0, column=0, pady=48, padx=16)
 
-        # Right Panel: Interactive SRT Preview & Metadata Card
         preview_card = ctk.CTkFrame(
             workspace,
             fg_color=BG_PANEL,
@@ -1304,17 +1458,11 @@ class SubtitleWidget(ctk.CTkFrame):
         title_wrap.grid(row=0, column=0, sticky="w")
 
         ctk.CTkLabel(
-            title_wrap,
-            text="SRT PREVIEW & EDITOR",
-            font=(FONT_FAMILY, 10, "bold"),
-            text_color=TEXT_MUTED,
+            title_wrap, text="SRT PREVIEW & EDITOR", font=(FONT_FAMILY, 10, "bold"), text_color=TEXT_MUTED
         ).pack(side="left")
 
         self.lbl_media_title = ctk.CTkLabel(
-            title_wrap,
-            text="",
-            font=(FONT_FAMILY, 11, "bold"),
-            text_color=TEXT_PRIMARY,
+            title_wrap, text="", font=(FONT_FAMILY, 11, "bold"), text_color=TEXT_PRIMARY
         )
         self.lbl_media_title.pack(side="left", padx=(8, 0))
 
@@ -1330,7 +1478,6 @@ class SubtitleWidget(ctk.CTkFrame):
         self.pill_source = self._make_meta_pill(pills_wrap, "Source: —", accent=True)
         self.pill_source.pack(side="left")
 
-        # Missing Backend Notice Banner (hidden unless needed)
         self.notice_banner = ctk.CTkFrame(
             preview_card,
             fg_color=STATUS_WARNING_BG,
@@ -1353,7 +1500,7 @@ class SubtitleWidget(ctk.CTkFrame):
 
         ctk.CTkButton(
             self.notice_banner,
-            text="⚙ Configure Whisper API",
+            text="Configure Whisper API",
             height=30,
             corner_radius=8,
             font=(FONT_FAMILY, 11, "bold"),
@@ -1362,7 +1509,6 @@ class SubtitleWidget(ctk.CTkFrame):
             command=self._open_api_dialog,
         ).grid(row=0, column=1, padx=(8, 12), pady=10)
 
-        # Dark Monospace Editor Box
         self.srt_textbox = ctk.CTkTextbox(
             preview_card,
             fg_color=BG_INPUT,
@@ -1380,9 +1526,9 @@ class SubtitleWidget(ctk.CTkFrame):
         self.srt_textbox.bind("<KeyRelease>", self._on_editor_key_release)
         self.srt_textbox.bind("<FocusIn>", self._on_editor_focus_in)
 
-        # ── 5. Bottom Action Bar & Export Toast ──────────────────────────────
+        # ── 5. Bottom Action Bar ─────────────────────────────────────────────
         action_bar = ctk.CTkFrame(
-            self,
+            self.transcribe_view,
             fg_color=BG_PANEL,
             corner_radius=RADIUS_PANEL,
             border_width=1,
@@ -1395,9 +1541,11 @@ class SubtitleWidget(ctk.CTkFrame):
 
         self.btn_export_srt = ctk.CTkButton(
             left_acts,
-            text="💾 Export .SRT",
+            text="Export .SRT",
+            image=get_icon("export", size=14, color=TEXT_PRIMARY),
+            compound="left",
             height=36,
-            width=142,
+            width=136,
             corner_radius=RADIUS_BTN,
             font=(FONT_FAMILY, 12, "bold"),
             fg_color=ACCENT_PRIMARY,
@@ -1409,9 +1557,9 @@ class SubtitleWidget(ctk.CTkFrame):
 
         self.btn_copy_srt = ctk.CTkButton(
             left_acts,
-            text="📋 Copy SRT",
+            text="Copy SRT",
             height=36,
-            width=124,
+            width=110,
             corner_radius=RADIUS_BTN,
             font=(FONT_FAMILY, 12, "bold"),
             fg_color=BG_CARD,
@@ -1423,7 +1571,6 @@ class SubtitleWidget(ctk.CTkFrame):
         )
         self.btn_copy_srt.pack(side="left", padx=(0, 10))
 
-        # Subtle Save Confirmation Toast + Open srt/ Folder button
         self.toast_frame = ctk.CTkFrame(
             left_acts,
             fg_color=STATUS_SUCCESS_BG,
@@ -1441,9 +1588,9 @@ class SubtitleWidget(ctk.CTkFrame):
 
         self.btn_open_srt_folder = ctk.CTkButton(
             self.toast_frame,
-            text="📂 Open srt/",
+            text="Open srt/",
             height=26,
-            width=92,
+            width=84,
             corner_radius=6,
             font=(FONT_FAMILY, 10, "bold"),
             fg_color=BG_CARD,
@@ -1458,9 +1605,9 @@ class SubtitleWidget(ctk.CTkFrame):
 
         self.btn_send_viral = ctk.CTkButton(
             right_acts,
-            text="⚡ Send to Viral Clipper",
+            text="Send to Viral Clipper",
             height=36,
-            width=190,
+            width=175,
             corner_radius=RADIUS_BTN,
             font=(FONT_FAMILY, 12, "bold"),
             fg_color="#5B21B6",
@@ -1471,6 +1618,34 @@ class SubtitleWidget(ctk.CTkFrame):
             command=self.send_to_viral_clipper,
         )
         self.btn_send_viral.pack(side="right")
+
+    def _configure_transcribe_submode(self, mode: str) -> None:
+        if mode == _MODE_URL:
+            self.lbl_view_title.configure(text="From Video URL")
+            self.lbl_view_subtitle.configure(
+                text="Extract captions or audio-transcribe links from YouTube, TikTok, Instagram, X, or Kick"
+            )
+            self.file_panel.grid_remove()
+            self.url_panel.grid(row=0, column=0, sticky="ew")
+            self.col_mode.grid(row=0, column=0, sticky="ew", padx=(10, 6), pady=8)
+            self.chk_skip_existing.pack_forget()
+            self.btn_dictionary.pack_forget()
+            if not self._is_extracting:
+                self.lbl_progress_msg.configure(text="Paste one or more video URLs to extract clean .SRT.")
+        else:
+            self.lbl_view_title.configure(text="Local GPU Transcribe")
+            self.lbl_view_subtitle.configure(
+                text="Batch transcribe local video or audio files with faster-whisper CUDA & word-level pacing"
+            )
+            self.url_panel.grid_remove()
+            self.file_panel.grid(row=0, column=0, sticky="ew")
+            self.col_mode.grid_remove()
+            if not self.chk_skip_existing.winfo_ismapped():
+                self.chk_skip_existing.pack(side="left", padx=(18, 0))
+            if not self.btn_dictionary.winfo_ismapped():
+                self.btn_dictionary.pack(side="left", padx=(0, 8))
+            if not self._is_extracting:
+                self.lbl_progress_msg.configure(text="Select or drop local media files to transcribe.")
 
     @staticmethod
     def _make_meta_pill(parent, text: str, accent: bool = False) -> ctk.CTkLabel:
@@ -1486,17 +1661,8 @@ class SubtitleWidget(ctk.CTkFrame):
         )
 
     # ══════════════════════════════════════════════════════════════════════════
-    #  Settings, Tabs & Dialogs
+    #  Settings & Dialogs
     # ══════════════════════════════════════════════════════════════════════════
-
-    def _on_source_tab_change(self, tab_value: str) -> None:
-        self._active_tab = tab_value
-        if tab_value == _TAB_URL:
-            self.file_panel.grid_remove()
-            self.url_panel.grid(row=0, column=0, sticky="ew")
-        else:
-            self.url_panel.grid_remove()
-            self.file_panel.grid(row=0, column=0, sticky="ew")
 
     def _on_lang_changed(self, label: str) -> None:
         code = LANGUAGE_OPTIONS.get(label)
@@ -1529,19 +1695,15 @@ class SubtitleWidget(ctk.CTkFrame):
     def _refresh_backend_badge(self) -> None:
         backend_id, label = detect_whisper_backend(self.settings)
         if backend_id in ("faster-whisper", "openai-whisper", "cloud-api"):
-            self.lbl_backend_badge.configure(
-                text=f"Engine: {label}",
-                fg_color=ACCENT_SOFT_BG,
-                text_color=ACCENT_TEXT,
-            )
+            txt = f"Engine: {label}"
+            self.lbl_backend_badge.configure(text=txt, fg_color=ACCENT_SOFT_BG, text_color=ACCENT_TEXT)
+            self.lbl_hub_engine.configure(text=txt, fg_color=ACCENT_SOFT_BG, text_color=ACCENT_TEXT)
             if self.notice_banner.winfo_ismapped():
                 self.notice_banner.grid_remove()
         else:
-            self.lbl_backend_badge.configure(
-                text="Engine: Captions / Cloud API",
-                fg_color=BG_CARD,
-                text_color=TEXT_SECONDARY,
-            )
+            txt = "Engine: Captions / Cloud API"
+            self.lbl_backend_badge.configure(text=txt, fg_color=BG_CARD, text_color=TEXT_SECONDARY)
+            self.lbl_hub_engine.configure(text=txt, fg_color=BG_CARD, text_color=TEXT_SECONDARY)
 
     def _default_output_folder(self) -> str:
         for key in ("subtitle_output_dir", "download_output_dir", "custom_output_dir"):
@@ -1551,7 +1713,7 @@ class SubtitleWidget(ctk.CTkFrame):
         return str(Path.home() / "Downloads")
 
     # ══════════════════════════════════════════════════════════════════════════
-    #  Multi-File / Multi-URL Queue Management
+    #  Queue & Drag-and-Drop Routing
     # ══════════════════════════════════════════════════════════════════════════
 
     def load_file(self) -> None:
@@ -1565,22 +1727,33 @@ class SubtitleWidget(ctk.CTkFrame):
     def load_from_paths(self, paths: list[str]) -> None:
         added = 0
         for p in paths:
-            if self._enqueue_source(p, switch_tab=True):
+            if self._enqueue_source(p, switch_mode=True):
                 added += 1
         if added > 0 and not self._is_extracting:
             self._set_status(
                 "Ready",
-                f"Added {added} item{'s' if added != 1 else ''} to Subtitles Queue ({len(self._queue_items)} total).",
+                f"Added {added} item{'s' if added != 1 else ''} to queue ({len(self._queue_items)} total).",
                 "idle",
             )
 
     def load_from_path(self, filepath: str) -> None:
-        """Accept a dropped/selected local media path, folder, or URL and add it to the queue."""
+        """Accept a dropped/selected local media path, folder, or URL."""
         cleaned = (filepath or "").strip().strip("{}").strip('"').strip("'")
         if not cleaned:
             return
 
         if os.path.isdir(cleaned):
+            # If user is in Raselkhit mode, or folder contains mapping .md, load Raselkhit Batch Correction
+            has_mapping = any(
+                "mapping" in fn.lower() and fn.lower().endswith(".md")
+                for fn in os.listdir(cleaned)
+                if os.path.isfile(os.path.join(cleaned, fn))
+            )
+            if self._current_mode == _MODE_RASELKHIT or has_mapping:
+                self._show_mode(_MODE_RASELKHIT)
+                self.raselkhit_view.load_folder(cleaned)
+                return
+
             dir_files = sorted(
                 os.path.join(cleaned, fn)
                 for fn in os.listdir(cleaned)
@@ -1593,7 +1766,7 @@ class SubtitleWidget(ctk.CTkFrame):
             self.load_from_paths(dir_files)
             return
 
-        added = self._enqueue_source(cleaned, switch_tab=True)
+        added = self._enqueue_source(cleaned, switch_mode=True)
         if added and not self._is_extracting:
             self._set_status(
                 "Ready",
@@ -1612,7 +1785,7 @@ class SubtitleWidget(ctk.CTkFrame):
             return
         added = 0
         for u in valid_urls:
-            if self._enqueue_source(u, switch_tab=False):
+            if self._enqueue_source(u, switch_mode=False):
                 added += 1
         self.entry_url.delete(0, "end")
         if added > 0 and not self._is_extracting:
@@ -1622,7 +1795,7 @@ class SubtitleWidget(ctk.CTkFrame):
                 "idle",
             )
 
-    def _enqueue_source(self, raw_source: str, switch_tab: bool = False) -> bool:
+    def _enqueue_source(self, raw_source: str, switch_mode: bool = False) -> bool:
         cleaned = (raw_source or "").strip().strip("{}").strip('"').strip("'")
         if not cleaned:
             return False
@@ -1632,27 +1805,28 @@ class SubtitleWidget(ctk.CTkFrame):
             messagebox.showwarning("File Not Found", f"Could not find media file:\n{cleaned}")
             return False
 
-        # Avoid duplicate entries for the exact same source path/URL
         norm_cmp = cleaned.casefold() if is_url else os.path.normcase(os.path.abspath(cleaned))
         for existing in self._queue_items:
-            ex_cmp = existing.source.casefold() if existing.is_url else os.path.normcase(os.path.abspath(existing.source))
+            ex_cmp = (
+                existing.source.casefold()
+                if existing.is_url
+                else os.path.normcase(os.path.abspath(existing.source))
+            )
             if ex_cmp == norm_cmp:
                 return False
 
         if is_url:
             title = cleaned
             meta_badge = platform_display_name(cleaned)
-            if switch_tab:
-                self.seg_source.set(_TAB_URL)
-                self._on_source_tab_change(_TAB_URL)
+            if switch_mode and self._current_mode != _MODE_URL:
+                self._show_mode(_MODE_URL)
         else:
             self.filepath = cleaned
             title = os.path.basename(cleaned)
             mb = os.path.getsize(cleaned) / (1024 * 1024)
             meta_badge = f"{mb:.1f} MB"
-            if switch_tab:
-                self.seg_source.set(_TAB_FILE)
-                self._on_source_tab_change(_TAB_FILE)
+            if switch_mode and self._current_mode != _MODE_LOCAL:
+                self._show_mode(_MODE_LOCAL)
 
         item = _SubtitleQueueItem(
             item_id=uuid.uuid4().hex[:10],
@@ -1697,12 +1871,12 @@ class SubtitleWidget(ctk.CTkFrame):
         local_count = sum(1 for it in self._queue_items if not it.is_url)
         if local_count > 0:
             self.lbl_selected_file.configure(
-                text=f"✓ {local_count} local media file{'s' if local_count != 1 else ''} in queue (click or drop to add more)",
+                text=f"{local_count} local media file{'s' if local_count != 1 else ''} in queue (drop or click to add more)",
                 text_color=TEXT_PRIMARY,
             )
         else:
             self.lbl_selected_file.configure(
-                text="Drag & drop video/audio files here, or click to select multiple (.mp4, .mkv, .mov, .webm, .mp3, .wav, .m4a)",
+                text="Drag & drop video/audio files here, or click to select multiple",
                 text_color=TEXT_SECONDARY,
             )
 
@@ -1744,12 +1918,7 @@ class SubtitleWidget(ctk.CTkFrame):
         else:
             self._last_result = item.result
             self._set_editor_srt("")
-            self._update_metadata_pills(
-                cues=0,
-                duration_sec=0.0,
-                source_label=item.status_text,
-                title=item.title,
-            )
+            self._update_metadata_pills(cues=0, duration_sec=0.0, source_label=item.status_text, title=item.title)
             self._set_action_buttons_enabled(False)
 
     def _remove_queue_item(self, item_id: str) -> None:
@@ -1776,10 +1945,11 @@ class SubtitleWidget(ctk.CTkFrame):
 
     def clear_completed_queue(self) -> None:
         if self._is_extracting:
-            # Remove only finished items without disturbing active or queued items
             remove_ids = [it.item_id for it in self._queue_items if it.status in ("done", "skipped")]
         else:
-            remove_ids = [it.item_id for it in self._queue_items if it.status in ("done", "skipped", "error", "cancelled")]
+            remove_ids = [
+                it.item_id for it in self._queue_items if it.status in ("done", "skipped", "error", "cancelled")
+            ]
         for iid in remove_ids:
             self._remove_queue_item(iid)
 
@@ -1816,12 +1986,11 @@ class SubtitleWidget(ctk.CTkFrame):
         if self._is_extracting:
             return
 
-        # If user typed URL(s) in the URL box and clicked Fetch/Generate directly, enqueue them first
-        if self._active_tab == _TAB_URL and self.entry_url.get().strip():
+        if self._current_mode == _MODE_URL and self.entry_url.get().strip():
             self.add_urls_from_entry()
 
         if not self._queue_items:
-            if self._active_tab == _TAB_URL:
+            if self._current_mode == _MODE_URL:
                 self._set_status("No URL", "Please paste a valid HTTP/HTTPS video URL.", "error")
             else:
                 self._set_status("No Files", "Please select one or more video/audio files first.", "error")
@@ -1834,12 +2003,12 @@ class SubtitleWidget(ctk.CTkFrame):
             self._set_status("Complete", "All items in the queue are already completed.", "success")
             return
 
-        mode = self.mode_menu.get()
+        mode = self.mode_menu.get() if self._current_mode == _MODE_URL else MODE_PRECISION
         language = self.lang_menu.get()
         model_size = self.model_menu.get()
         words_per_block = resolve_words_per_block(self.words_menu.get())
         auto_save = bool(self.var_auto_save.get())
-        skip_existing = bool(self.var_skip_existing.get())
+        skip_existing = bool(self.var_skip_existing.get()) if self._current_mode == _MODE_LOCAL else False
         default_out = self._default_output_folder()
         settings_snapshot = copy.deepcopy(self.settings)
 
@@ -1863,7 +2032,6 @@ class SubtitleWidget(ctk.CTkFrame):
                 if item is None:
                     continue
 
-                # Check Skip-Existing before launching Whisper on local files
                 if skip_existing and not item.is_url:
                     expected_srt = resolve_srt_output_path(item.source, is_url=False)
                     if os.path.isfile(expected_srt) and os.path.getsize(expected_srt) > 0:
@@ -1890,9 +2058,7 @@ class SubtitleWidget(ctk.CTkFrame):
                         except Exception as read_exc:
                             log.warning("Could not read existing SRT %s: %s", expected_srt, read_exc)
 
-                self._ui_queue.put(
-                    lambda iid=item_id, n=idx + 1, t=total: self._on_item_started(iid, n, t)
-                )
+                self._ui_queue.put(lambda iid=item_id, n=idx + 1, t=total: self._on_item_started(iid, n, t))
 
                 extractor = SRTExtractor(settings=settings_snapshot)
                 self._active_extractor = extractor
@@ -1934,9 +2100,7 @@ class SubtitleWidget(ctk.CTkFrame):
                     break
                 except NoTranscriptionBackendError as nb_exc:
                     error_count += 1
-                    self._ui_queue.put(
-                        lambda iid=item_id, msg=str(nb_exc): self._on_item_missing_backend(iid, msg)
-                    )
+                    self._ui_queue.put(lambda iid=item_id, msg=str(nb_exc): self._on_item_missing_backend(iid, msg))
                     break
                 except Exception as exc:
                     error_count += 1
@@ -1971,14 +2135,7 @@ class SubtitleWidget(ctk.CTkFrame):
             card.update_from_item(item)
         self._set_status("Transcribing", f"[{idx}/{total}] Processing '{item.title[:42]}'…", "working")
 
-    def _on_item_progress(
-        self,
-        item_id: str,
-        msg: str,
-        pct: Optional[float],
-        idx: int,
-        total: int,
-    ) -> None:
+    def _on_item_progress(self, item_id: str, msg: str, pct: Optional[float], idx: int, total: int) -> None:
         item = self._get_item(item_id)
         if item is None:
             return
@@ -1989,17 +2146,12 @@ class SubtitleWidget(ctk.CTkFrame):
         if card is not None:
             card.update_from_item(item)
 
-        overall = ((idx - 1) + (item.progress)) / max(1, total)
+        overall = ((idx - 1) + item.progress) / max(1, total)
         self.progress_bar.set(max(0.02, min(0.99, overall)))
         self.lbl_progress_msg.configure(text=f"[{idx}/{total}] {msg}", text_color=TEXT_PRIMARY)
 
     def _on_item_skipped(
-        self,
-        item_id: str,
-        result: SRTExtractionResult,
-        saved_path: str,
-        idx: int,
-        total: int,
+        self, item_id: str, result: SRTExtractionResult, saved_path: str, idx: int, total: int
     ) -> None:
         item = self._get_item(item_id)
         if item is None:
@@ -2021,12 +2173,7 @@ class SubtitleWidget(ctk.CTkFrame):
             self._select_queue_item(item_id)
 
     def _on_item_success(
-        self,
-        item_id: str,
-        result: SRTExtractionResult,
-        saved_path: str,
-        idx: int,
-        total: int,
+        self, item_id: str, result: SRTExtractionResult, saved_path: str, idx: int, total: int
     ) -> None:
         item = self._get_item(item_id)
         if item is None:
@@ -2052,7 +2199,6 @@ class SubtitleWidget(ctk.CTkFrame):
             card.update_from_item(item)
 
         self.progress_bar.set(idx / max(1, total))
-        # Load into editor if selected or first completed item
         if self._selected_item_id == item_id or not self._has_srt_content:
             self._select_queue_item(item_id)
 
@@ -2127,17 +2273,13 @@ class SubtitleWidget(ctk.CTkFrame):
     def _set_busy_ui(self, busy: bool) -> None:
         self._is_extracting = busy
         state = "disabled" if busy else "normal"
-        self.btn_url_fetch.configure(
-            state=state,
-            text="Running Queue…" if busy else "Fetch / Generate SRT",
-        )
+        self.btn_url_fetch.configure(state=state, text="Running Queue…" if busy else "Fetch / Generate SRT")
         self.btn_add_url.configure(state=state)
         self.btn_file_generate.configure(
             state="disabled" if (busy or len(self._queue_items) == 0) else "normal",
             text="Transcribing…" if busy else "Generate SRT",
         )
         self.btn_select_file.configure(state=state)
-        self.seg_source.configure(state=state)
         self.mode_menu.configure(state=state)
         self.lang_menu.configure(state=state)
         self.model_menu.configure(state=state)
@@ -2192,7 +2334,6 @@ class SubtitleWidget(ctk.CTkFrame):
         has_text = bool(content.strip())
         self._has_srt_content = has_text
 
-        # Keep selected queue item's in-memory SRT synced with live edits
         sel = self._get_item(self._selected_item_id)
         if sel is not None:
             sel.srt_text = (content.strip() + "\n") if has_text else ""
@@ -2223,7 +2364,6 @@ class SubtitleWidget(ctk.CTkFrame):
         self.btn_send_viral.configure(state=state if self.on_send_to_viral else "disabled")
 
     def get_srt_text(self) -> str:
-        """Return the current edited SRT content, or empty string if only placeholder is shown."""
         if not self._has_srt_content:
             return ""
         txt = self.srt_textbox.get("1.0", "end-1c").strip()
@@ -2233,7 +2373,7 @@ class SubtitleWidget(ctk.CTkFrame):
 
     def _show_save_toast(self, saved_path: str) -> None:
         self._last_saved_folder = os.path.dirname(saved_path)
-        self.lbl_toast.configure(text=f"✓ Saved → srt/{os.path.basename(saved_path)}")
+        self.lbl_toast.configure(text=f"Saved → srt/{os.path.basename(saved_path)}")
         self.toast_frame.pack(side="left")
         if self._toast_after_id is not None:
             try:
@@ -2268,13 +2408,13 @@ class SubtitleWidget(ctk.CTkFrame):
         if sel is not None:
             source = sel.source
             is_url = sel.is_url
-            title = (sel.result.title if sel.result and sel.result.title else sel.title)
+            title = sel.result.title if sel.result and sel.result.title else sel.title
         elif self._last_result is not None:
             source = self._last_result.source_input
             is_url = self._last_result.is_url
             title = self._last_result.title
         else:
-            is_url = self._active_tab == _TAB_URL
+            is_url = self._current_mode == _MODE_URL
             source = self.entry_url.get().strip() if is_url else (self.filepath or "")
             title = Path(source).stem if (source and not is_url) else "subtitles"
 
@@ -2308,8 +2448,8 @@ class SubtitleWidget(ctk.CTkFrame):
             self.clipboard_clear()
             self.clipboard_append(srt_text)
             self.update_idletasks()
-            self.btn_copy_srt.configure(text="✓ Copied!")
-            self.after(1500, lambda: self.btn_copy_srt.winfo_exists() and self.btn_copy_srt.configure(text="📋 Copy SRT"))
+            self.btn_copy_srt.configure(text="Copied!")
+            self.after(1500, lambda: self.btn_copy_srt.winfo_exists() and self.btn_copy_srt.configure(text="Copy SRT"))
         except Exception as exc:
             messagebox.showerror("Clipboard Error", f"Failed copying SRT:\n{exc}")
 
@@ -2338,7 +2478,7 @@ class SubtitleWidget(ctk.CTkFrame):
             dur = self._last_result.duration_sec
             src_lbl = self._last_result.source_label
         else:
-            is_url = self._active_tab == _TAB_URL
+            is_url = self._current_mode == _MODE_URL
             src_input = self.entry_url.get().strip() if is_url else (self.filepath or "")
             title = "" if is_url else (Path(src_input).stem if src_input else "")
             _, dur = count_srt_cues_and_duration(srt_text)
